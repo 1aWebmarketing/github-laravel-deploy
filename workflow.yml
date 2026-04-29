@@ -12,7 +12,7 @@ jobs:
 
     - name: Check if remote folder exists
       continue-on-error: false
-      uses: appleboy/ssh-action@v0.1.6
+      uses: appleboy/ssh-action@v1
       with:
         host: ${{ vars.SSH_HOST }}
         username: ${{ vars.SSH_USER }}
@@ -29,7 +29,7 @@ jobs:
     - name: Setup PHP
       uses: shivammathur/setup-php@v2
       with:
-        php-version: 8.3
+        php-version: 8.4
 
     - name: Install Composer Dependencies
       run: composer install --optimize-autoloader --no-dev --no-progress --no-interaction --prefer-dist
@@ -37,7 +37,7 @@ jobs:
     - name: Install Node
       uses: actions/setup-node@v3
       with:
-        node-version: '20'
+        node-version: '24'
 
     - name: Install NPM Dependencies
       run: npm install
@@ -47,7 +47,7 @@ jobs:
 
     - name: Flushing remote folder except .env and storage
       continue-on-error: true
-      uses: appleboy/ssh-action@v0.1.6
+      uses: appleboy/ssh-action@v1
       with:
         host: ${{ vars.SSH_HOST }}
         username: ${{ vars.SSH_USER }}
@@ -62,7 +62,7 @@ jobs:
           fi
 
     - name: Synchronize Files To Server
-      uses: easingthemes/ssh-deploy@v5.1.0
+      uses: easingthemes/ssh-deploy@main
       env:
         SSH_PRIVATE_KEY: ${{ secrets.SSH_PRIVATE_KEY }}
         SOURCE: "."
@@ -72,7 +72,7 @@ jobs:
         EXCLUDE: ".git,.git/**,.github,.github/**"
 
     - name: Run Remote/Artisan Commands
-      uses: appleboy/ssh-action@v0.1.6
+      uses: appleboy/ssh-action@v1
       with:
         host: ${{ vars.SSH_HOST }}
         username: ${{ vars.SSH_USER }}
