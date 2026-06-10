@@ -21,7 +21,7 @@ Give it an absolute path with a name and 2 files should be generated. A **sshkey
 ## Setting up the variables
 
 We will need a few github repository variables for this to work:
-In your repository go to <code>Settings</code> <code>Secrets and variables</code> <code>Actions</code> and set the following variables and secrets:
+In your repository go to <code>Settings</code> <code>Secrets and variables</code> <code>Actions</code> and set the following **repository** variables and secrets:
 
 | Type          | Name               | Value |
 | ------------- |--------------------|-------|
