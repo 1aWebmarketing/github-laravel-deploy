@@ -1,8 +1,11 @@
-name: Deploy Laravel Application to Production Server
+name: Deploy Laravel Application to Production Server v2
+
 on:
   push:
-    branches:
-      - main
+    branches: [ "main" ]
+
+  # Allows you to run this workflow manually from the Actions tab
+  workflow_dispatch:
 
 jobs:
   deploy:
@@ -10,76 +13,103 @@ jobs:
 
     steps:
 
-    - name: Check if remote folder exists
-      continue-on-error: false
-      uses: appleboy/ssh-action@v1
-      with:
-        host: ${{ vars.SSH_HOST }}
-        username: ${{ vars.SSH_USER }}
-        key: ${{ secrets.SSH_PRIVATE_KEY }}
-        script: |
-          if [ ! -d "${{ vars.SSH_PATH }}" ]; then
-            echo "Error: Remote Directory ${{ vars.SSH_PATH }} does not exist!" >&2
-            exit 1
-          fi
+      - name: Check if remote folder exists
+        continue-on-error: false
+        uses: appleboy/ssh-action@v1
+        with:
+          host: ${{ vars.SSH_HOST }}
+          username: ${{ vars.SSH_USER }}
+          key: ${{ secrets.SSH_PRIVATE_KEY }}
+          script: |
+            if [ ! -d "${{ vars.SSH_PATH }}" ]; then
+              echo "Error: Remote Directory ${{ vars.SSH_PATH }} does not exist!" >&2
+              exit 1
+            fi
 
-    - name: Checkout Code
-      uses: actions/checkout@v3
+      - name: Checkout Code
+        uses: actions/checkout@v7
 
-    - name: Setup PHP
-      uses: shivammathur/setup-php@v2
-      with:
-        php-version: 8.4
+      - name: Setup PHP
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: 8.4
 
-    - name: Install Composer Dependencies
-      run: composer install --optimize-autoloader --no-dev --no-progress --no-interaction --prefer-dist
+      # - name: Add Flux license
+      #  run: composer config http-basic.composer.fluxui.dev "${{ secrets.FLUX_USERNAME }}" "${{ secrets.FLUX_LICENSE_KEY }}"
 
-    - name: Install Node
-      uses: actions/setup-node@v3
-      with:
-        node-version: '24'
+      - name: Install Composer Dependencies
+        run: composer install --optimize-autoloader --no-dev --no-progress --no-interaction --prefer-dist
 
-    - name: Install NPM Dependencies
-      run: npm install
+      - name: Install Node
+        uses: actions/setup-node@v6
+        with:
+          node-version: '24'
 
-    - name: Build NPM Assets
-      run: npm run build
+      - name: Install NPM Dependencies
+        run: npm install
 
-    - name: Flushing remote folder except .env and storage
-      continue-on-error: true
-      uses: appleboy/ssh-action@v1
-      with:
-        host: ${{ vars.SSH_HOST }}
-        username: ${{ vars.SSH_USER }}
-        key: ${{ secrets.SSH_PRIVATE_KEY }}
-        script: |
-          if [ -d "${{ vars.SSH_PATH }}" ]; then
+      - name: Build NPM Assets
+        run: npm run build
+
+      # Upload the freshly built app into a persistent deploy directory next to the
+      # live folder. The live site keeps serving during this (slow) network transfer.
+      # --delete keeps the deploy dir an exact mirror of the build. Of storage/ only
+      # the storage/framework skeleton (empty dirs + .gitignore files from git) is
+      # sent; storage/app, storage/logs and .env are never uploaded.
+      - name: Upload build to deploy directory
+        uses: easingthemes/ssh-deploy@main
+        env:
+          SSH_PRIVATE_KEY: ${{ secrets.SSH_PRIVATE_KEY }}
+          SOURCE: "."
+          REMOTE_HOST: ${{ vars.SSH_HOST }}
+          REMOTE_USER: ${{ vars.SSH_USER }}
+          TARGET: ${{ vars.SSH_PATH }}_deploy
+          ARGS: "-rlgoDzvc --delete"
+          EXCLUDE: ".git,.git/**,.github,.github/**,_dev,_dev/**,/storage/app,/storage/logs,.env,database/*.sqlite*"
+
+      # Atomically flip the live directory from the deploy copy. This is a LOCAL
+      # disk rsync (deploy dir and live are siblings on the same filesystem), so only
+      # changed files are touched and the window where files are inconsistent is
+      # sub-second instead of the full network upload time. .env and storage are
+      # excluded, so the live copies are preserved untouched.
+      - name: Swap deploy directory into live
+        uses: appleboy/ssh-action@v1
+        with:
+          host: ${{ vars.SSH_HOST }}
+          username: ${{ vars.SSH_USER }}
+          key: ${{ secrets.SSH_PRIVATE_KEY }}
+          script: |
+            set -e
+            SRC="${{ vars.SSH_PATH }}_deploy"
+            DEST="${{ vars.SSH_PATH }}"
+            if [ ! -d "$SRC" ]; then
+              echo "Error: Deploy directory $SRC does not exist!" >&2
+              exit 1
+            fi
+            rsync -a --delete \
+              --exclude '.env' \
+              --exclude '/storage' \
+              --exclude 'database/*.sqlite*' \
+              "$SRC/" "$DEST/"
+
+            # Merge the storage/framework skeleton into live WITHOUT --delete and
+            # without overwriting: creates cache/data, sessions, views, testing on a
+            # first deploy, never touches live sessions/cache/views. storage/app and
+            # storage/logs are not part of the upload, so they stay as they are.
+            mkdir -p "$DEST/storage/framework" "$DEST/storage/app/public" "$DEST/storage/logs" "$DEST/bootstrap/cache"
+            if [ -d "$SRC/storage/framework" ]; then
+              rsync -a --ignore-existing "$SRC/storage/framework/" "$DEST/storage/framework/"
+            fi
+            mkdir -p "$DEST/storage/framework/cache/data" "$DEST/storage/framework/sessions" "$DEST/storage/framework/views"
+
+      - name: Run Remote/Artisan Commands
+        uses: appleboy/ssh-action@v1
+        with:
+          host: ${{ vars.SSH_HOST }}
+          username: ${{ vars.SSH_USER }}
+          key: ${{ secrets.SSH_PRIVATE_KEY }}
+          script: |
             cd ${{ vars.SSH_PATH }}
-            find . -mindepth 1 ! -path './storage/*' ! -name '.env' ! -name 'storage' -exec rm -rf {} +
-          else
-            echo "Error: Directory ${{ vars.SSH_PATH }} does not exist!" >&2
-            exit 1
-          fi
-
-    - name: Synchronize Files To Server
-      uses: easingthemes/ssh-deploy@main
-      env:
-        SSH_PRIVATE_KEY: ${{ secrets.SSH_PRIVATE_KEY }}
-        SOURCE: "."
-        REMOTE_HOST: ${{ vars.SSH_HOST }}
-        REMOTE_USER: ${{ vars.SSH_USER }}
-        TARGET: ${{ vars.SSH_PATH }}
-        EXCLUDE: ".git,.git/**,.github,.github/**"
-
-    - name: Run Remote/Artisan Commands
-      uses: appleboy/ssh-action@v1
-      with:
-        host: ${{ vars.SSH_HOST }}
-        username: ${{ vars.SSH_USER }}
-        key: ${{ secrets.SSH_PRIVATE_KEY }}
-        script: |
-          cd ${{ vars.SSH_PATH }}
-          php83 artisan about
-          php83 artisan migrate --force
-          php83 artisan optimize:clear
-          php83 artisan storage:link
+            php84 artisan about
+            php84 artisan optimize:clear
+            php84 artisan storage:link
