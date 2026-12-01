@@ -111,5 +111,6 @@ jobs:
           script: |
             cd ${{ vars.SSH_PATH }}
             php84 artisan about
+            php84 artisan migrate --force
             php84 artisan optimize:clear
             php84 artisan storage:link
